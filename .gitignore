@@ -1,0 +1,5 @@
+/ampwit-server
+/dist/
+/data/
+/codecs/.cache/
+.DS_Store

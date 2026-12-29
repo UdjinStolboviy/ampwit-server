@@ -1,0 +1,12 @@
+services:
+  ampwit:
+    build: .
+    restart: unless-stopped
+    ports: ["8484:8484"]
+    volumes:
+      - ./data:/data
+      # An existing collection, never changed by the server:
+      # - /path/to/music:/music:ro
+    environment: {}
+      # AMPWIT_EXTRA: /music
+      # AMPWIT_URL: https://music.example.com
