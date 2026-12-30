@@ -69,6 +69,8 @@ Plain folders. Moved and renamed files keep their place in playlists, playlists 
 
 Audio is read by Ampwit's own codecs, compiled to WebAssembly and run in a sandbox that sees one file at a time. Their source is in [codecs/src](codecs/src); `codecs/build.sh` downloads the few libraries they use (checked by SHA-256) and rebuilds `internal/codecs/codecs.wasm`.
 
-## Licence
+## Licence and disclaimer
 
-Apache-2.0, see [LICENSE](LICENSE). Third-party parts keep their own permissive licences: [codecs/LICENSES.md](codecs/LICENSES.md) for the audio codecs, [LICENSES-GO.txt](LICENSES-GO.txt) for the Go libraries.
+[Apache-2.0](LICENSE), free of charge, **without any warranty**; the authors are not liable for damage, lost music included. You run the server yourself and answer for what is on it and who can reach it. Please read [DISCLAIMER.md](DISCLAIMER.md), also for patents on audio formats.
+
+Third-party parts keep their own permissive licences: [codecs/LICENSES.md](codecs/LICENSES.md) for the audio codecs, [LICENSES-GO.txt](LICENSES-GO.txt) for the Go libraries.

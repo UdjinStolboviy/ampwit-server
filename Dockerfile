@@ -11,7 +11,7 @@ FROM scratch
 COPY --from=build /ampwit-server /ampwit-server
 COPY --from=build --chown=1000:1000 /empty/data /data
 COPY --from=build --chown=1000:1000 /empty/tmp /tmp
-COPY LICENSE LICENSES-GO.txt codecs/LICENSES.md /licenses/
+COPY LICENSE NOTICE DISCLAIMER.md LICENSES-GO.txt codecs/LICENSES.md /licenses/
 COPY codecs/licenses /licenses/codecs
 USER 1000:1000
 ENV AMPWIT_DATA=/data AMPWIT_NAME=Ampwit
