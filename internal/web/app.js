@@ -586,7 +586,9 @@ const PAGES = {
     })();
     go(async () => { const s = await api("GET", "/v1/status"); status.textContent = [t("tracksN", { n: num(s.tracks) }), size(s.size), s.free >= 0 && t("free", { size: size(s.free) }), `Ampwit Server ${s.version}`].filter(Boolean).join(" · "); })();
     return [h("h1", {}, t("phones")),
-      may("owner") && [h("section", { className: "card" }, h("h2", {}, t("connect")), h("p", { className: "muted" }, t("connectHint")), linkBox()), h("section", { className: "card" }, h("h2", {}, t("devices")), devices)],
+      h("section", { className: "card" }, h("h2", {}, t("connect")), h("p", { className: "muted" }, t("connectHint")), linkBox()),
+      may("owner") && h("section", { className: "card" }, h("h2", {}, t("devices")), devices),
+      h("section", { className: "card" }, h("h2", {}, t("players")), h("p", { className: "muted" }, t("playersHint")), playerBox()),
       h("section", { className: "card" }, h("h2", {}, t("server")), status, scanning && h("p", {}, t("scanning", { done: num(scanning[0]), total: num(scanning[1]) })),
         h("label", { className: "f" }, t("language"), h("select", { onchange: async (e) => { kept("lang", e.target.value); await speak(e.target.value); frame(); } }, Object.entries(LANGS).map(([k, v]) => h("option", { value: k, selected: k === lang }, v)))),
         h("div", { className: "row" }, canEdit() && btn(t("rescan"), go(async () => { await api("POST", "/v1/scan"); toast(t("rescanning")); setTimeout(go(sync), 1500); })),
@@ -594,10 +596,9 @@ const PAGES = {
   },
 };
 function linkBox() {
-  const box = h("div", { className: "page" }), role = h("select", {}, ["listen", "add", "owner"].map((r) => h("option", { value: r }, t(`role_${r}`))));
-  role.value = "add";
+  const box = h("div", { className: "page" }), role = h("select", {}, (may("owner") ? ["mine", "listen", "add", "owner"] : ["mine"]).map((r) => h("option", { value: r }, t(`role_${r}`))));
   const make = go(async () => {
-    const r = await api("POST", "/v1/links", { role: role.value });
+    const r = await api("POST", "/v1/links", role.value === "mine" ? { mine: true } : { role: role.value });
     if (!r.links.length) return toast(t("noAddress"));
     let i = 0;
     const show = () => {
@@ -609,6 +610,17 @@ function linkBox() {
     show();
   });
   return h("div", { className: "page" }, h("label", { className: "f" }, t("allow"), role), h("div", {}, btn(t("makeLink"), make, "main")), box);
+}
+/** Other players (OpenSubsonic): the password is shown once. */
+function playerBox() {
+  const box = h("div", { className: "page" });
+  const line = (k, v) => h("label", { className: "f" }, t(k), h("input", { readOnly: true, value: v, onfocus: (e) => e.target.select() }));
+  const make = (name) => go(async () => {
+    const p = await api("POST", "/v1/players", { name });
+    box.classList.add("once");
+    box.replaceChildren(line("address", p.addresses[0] ?? location.origin), line("login", p.user), line("password", p.password), h("p", { className: "small muted" }, t("passwordOnce")));
+  })();
+  return h("div", { className: "page" }, h("div", {}, btn(t("addPlayer"), () => askName(t("addPlayer"), "", make))), box);
 }
 const booklet = async (a, box) => {
   // One album may lie in several folders ("Disc 1", "Disc 2").
@@ -624,15 +636,15 @@ const booklet = async (a, box) => {
   box.replaceChildren(...l.map((src, i) => h("button", { type: "button", className: "cover icon", onclick: () => open(i), "aria-label": `${t("booklet")} ${i + 1}` }, h("img", { src, alt: "", loading: "lazy" }))));
 };
 const askCards = () => asks.map((x) => h("section", { className: "card ask" }, h("div", { className: "row" }, h("div", { className: "grow" }, h("h2", {}, t("askTitle", { name: x.name })), h("p", { className: "muted" }, t("askHint"))), h("span", { className: "code" }, x.code)),
-  h("div", { className: "row" }, [["add", "allowAdd", "main"], ["listen", "allowListen", ""], ["", "deny", "bad"]].map(([role, k, c]) => btn(t(k), go(async () => { await api("POST", `/v1/asks/${x.id}`, { role }); asks = asks.filter((y) => y !== x); draw(true); }), c)))));
+  h("div", { className: "row" }, [["mine", "allowMine", "main"], ["add", "allowAdd", ""], ["listen", "allowListen", ""], ["", "deny", "bad"]].map(([role, k, c]) => btn(t(k), go(async () => { await api("POST", `/v1/asks/${x.id}`, role === "mine" ? { mine: true } : { role }); asks = asks.filter((y) => y !== x); draw(true); }), c)))));
 
 function draw(keep) {
   const main = $("main");
   if (!me || !main) return;
   const [name, arg] = route(), at = main.scrollTop;
   if (!keep) { page = {}; picked.clear(); lastPick = null; }
-  // A page with an open link must not lose it when a poll brings news.
-  if (keep && name === "phones" && main.querySelector(".qr")) $("#asks").replaceChildren(...askCards());
+  // A page with an open link or password must not lose it when a poll brings news.
+  if (keep && name === "phones" && main.querySelector(".qr, .once")) $("#asks").replaceChildren(...askCards());
   else {
     const body = [(PAGES[name] ?? PAGES.albums)(arg)].flat(9).filter((x) => x != null && x !== false);
     $("#body").replaceChildren(...body);

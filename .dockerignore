@@ -2,4 +2,6 @@
 dist
 data
 ampwit-server
-codecs
+codecs/*
+!codecs/LICENSES.md
+!codecs/licenses

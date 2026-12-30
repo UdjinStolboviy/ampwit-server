@@ -99,7 +99,7 @@ func TestUpload(t *testing.T) {
 		t.Error(w.Code)
 	}
 	r.code(400, o, "GET", "/v1/uploads/..%2f..%2fampwit.db", nil)
-	k, _ := r.access.link(Listen, false)
+	k, _ := r.access.link(Listen, "", false)
 	var g welcomed
 	r.ok(nil, "POST", "/v1/claim", map[string]string{"link": k}, &g)
 	if w := r.raw(g.creds(), "PUT", "/v1/uploads/"+sha+"?at=0", []byte("a")); w.Code != 403 {
@@ -262,6 +262,48 @@ func TestPlayAndImages(t *testing.T) {
 	if s.Tracks != 1 || s.Free <= 0 {
 		t.Error(s)
 	}
+}
+
+func TestCompact(t *testing.T) {
+	r := start(t)
+	o := r.owner()
+	x, _ := r.upload(o, "A/B/01 One.wav", wav(440, nil))
+	var c struct {
+		Ready  bool
+		Sha256 string
+		Size   int64
+	}
+	r.code(404, o, "GET", "/v1/compact/"+x.Sha256, nil)
+	// Two phones ask at once and a short wait means "ask again".
+	r.compactWait = 0
+	for i := 0; !c.Ready; i++ {
+		if i > 400 {
+			t.Fatal("never ready")
+		}
+		r.ok(o, "POST", "/v1/compact/"+x.Sha256, nil, &c)
+		time.Sleep(20 * time.Millisecond)
+	}
+	w := r.do(o, "GET", "/v1/compact/"+x.Sha256, nil)
+	b := w.Body.Bytes()
+	if w.Code != 200 || int64(len(b)) != c.Size || hashOf(string(b)) != c.Sha256 || string(b[:4]) != "OggS" || c.Size >= x.Size {
+		t.Error(w.Code, len(b), c, x.Size)
+	}
+	// Made anew it is the same file, so a phone can go on where it stopped.
+	r.compactWait = time.Minute
+	os.Remove(r.compactName(x.Sha256))
+	was := c.Sha256
+	r.ok(o, "POST", "/v1/compact/"+x.Sha256, nil, &c)
+	if c.Sha256 != was {
+		t.Error("different bytes", c)
+	}
+	w = r.do(o, "GET", "/v1/compact/"+x.Sha256, nil, func(q *http.Request) { q.Header.Set("Range", "bytes=100-199") })
+	if w.Code != 206 || !bytes.Equal(w.Body.Bytes(), b[100:200]) {
+		t.Error("range", w.Code)
+	}
+	r.code(404, o, "POST", "/v1/compact/"+strings.Repeat("0", 64), nil)
+	// The copy itself is small already.
+	y, _ := r.upload(o, "A/B/02 Two.opus", b)
+	r.code(415, o, "POST", "/v1/compact/"+y.Sha256, nil)
 }
 
 func TestPageAndLinks(t *testing.T) {

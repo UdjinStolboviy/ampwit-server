@@ -3,6 +3,7 @@ package server
 
 import (
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -110,11 +111,21 @@ type Server struct {
 	mirrorMu sync.Mutex
 	filesMu  sync.Mutex // moving and rewriting our own files
 	webMu    sync.Mutex
+	trimMu   sync.Mutex
 	coverMu  sync.Mutex
 	uploads  string
 	web      string
 	id       string
 	mux      *http.ServeMux
+
+	compactMu   sync.Mutex
+	compacts    map[string]*compactJob // by the original's SHA-256
+	compactTurn chan struct{}
+	compactJobs sync.WaitGroup
+	compactWait time.Duration
+	sub         subsonic
+	life        context.Context
+	end         context.CancelFunc
 }
 
 func New(cfg Config, c *codecs.Codecs) (*Server, error) {
@@ -124,7 +135,9 @@ func New(cfg Config, c *codecs.Codecs) (*Server, error) {
 	if cfg.Addresses == nil {
 		cfg.Addresses = func() []string { return nil }
 	}
-	s := &Server{cfg: cfg, codecs: c, covers: filepath.Join(cfg.Data, "covers"), uploads: filepath.Join(cfg.Data, "uploads"), web: filepath.Join(cfg.Data, "web"), rescan: make(chan struct{}, 1)}
+	s := &Server{cfg: cfg, codecs: c, covers: filepath.Join(cfg.Data, "covers"), uploads: filepath.Join(cfg.Data, "uploads"), web: filepath.Join(cfg.Data, "web"), rescan: make(chan struct{}, 1),
+		compacts: map[string]*compactJob{}, compactTurn: make(chan struct{}, 1), compactWait: 20 * time.Second}
+	s.life, s.end = context.WithCancel(context.Background())
 	for _, d := range []string{cfg.Data, s.covers, s.uploads, s.web} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
@@ -166,6 +179,8 @@ func New(cfg Config, c *codecs.Codecs) (*Server, error) {
 func (s *Server) now() time.Time { return s.cfg.Now() }
 func (s *Server) ID() string     { return s.id }
 func (s *Server) Close() error {
+	s.end()
+	s.compactJobs.Wait()
 	for _, r := range s.roots {
 		r.fs.Close()
 	}
@@ -173,7 +188,7 @@ func (s *Server) Close() error {
 }
 
 // OwnerLink returns the key for a first (or a forgotten) owner.
-func (s *Server) OwnerLink() (string, error) { return s.access.link(Owner, true) }
+func (s *Server) OwnerLink() (string, error) { return s.access.link(Owner, console, true) }
 func (s *Server) HasOwner() (bool, error)    { return s.access.hasOwner() }
 
 // ── HTTP ──
@@ -372,19 +387,31 @@ func (s *Server) routes() {
 		delete(out, "key")
 		return out, nil
 	})
-	s.on("POST /v1/links", Owner, func(w http.ResponseWriter, r *http.Request, _ *Device) (any, error) {
-		var b struct{ Role Role }
+	s.on("POST /v1/links", Listen, func(w http.ResponseWriter, r *http.Request, d *Device) (any, error) {
+		// Mine: one more device of the same person, who may do what they may already. Inviting others is for owners.
+		var b struct {
+			Role Role
+			Mine bool
+		}
 		if err := read(r, &b); err != nil {
 			return nil, err
+		}
+		person := ""
+		if b.Mine {
+			b.Role, person = d.Role, d.Person
+		} else if d.Role != Owner {
+			return nil, failure{403, "not allowed"}
 		}
 		if rank[b.Role] == 0 {
 			return nil, bad
 		}
 		// The address the owner's browser uses certainly works, even when we sit inside a container and cannot know it.
-		if err := s.remember(r); err != nil {
-			return nil, err
+		if d.Role == Owner {
+			if err := s.remember(r); err != nil {
+				return nil, err
+			}
 		}
-		k, err := s.access.link(b.Role, false)
+		k, err := s.access.link(b.Role, person, false)
 		if err != nil {
 			return nil, err
 		}
@@ -418,12 +445,21 @@ func (s *Server) routes() {
 		}
 		return out, nil
 	})
-	s.on("POST /v1/asks/{id}", Owner, func(w http.ResponseWriter, r *http.Request, _ *Device) (any, error) {
-		var b struct{ Role Role }
+	s.on("POST /v1/asks/{id}", Owner, func(w http.ResponseWriter, r *http.Request, d *Device) (any, error) {
+		var b struct {
+			Role Role
+			Mine bool
+		}
 		if err := read(r, &b); err != nil {
 			return nil, err
 		}
-		if s.access.answer(r.PathValue("id"), b.Role) == errDenied {
+		person := ""
+		if b.Mine {
+			b.Role, person = d.Role, d.Person
+		}
+		if err := s.access.answer(r.PathValue("id"), b.Role, person); err != nil && err != errDenied {
+			return nil, err
+		} else if err != nil {
 			return nil, missing
 		}
 		return map[string]any{}, nil
@@ -510,13 +546,12 @@ func (s *Server) routes() {
 	// Playlists.
 	s.on("PUT /v1/playlists/{id}", Add, s.savePlaylist)
 	s.on("DELETE /v1/playlists/{id}", Add, func(w http.ResponseWriter, r *http.Request, _ *Device) (any, error) {
-		defer s.mirrorPlaylists()
-		return map[string]any{}, change(s.db, func(tx *sql.Tx, rev int64) error {
-			_, err := tx.Exec("UPDATE playlists SET gone = 1, items = '[]', updated = ?, rev = ? WHERE id = ? AND gone = 0", s.now().UnixMilli(), rev, r.PathValue("id"))
-			return err
-		})
+		return map[string]any{}, s.dropPlaylist(r.PathValue("id"))
 	})
 	s.editRoutes()
+	s.compactRoutes()
+	s.stateRoutes()
+	s.subsonicRoutes()
 	s.playRoutes()
 	files := http.FileServerFS(web.Files)
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -679,10 +714,14 @@ func (s *Server) savePlaylist(w http.ResponseWriter, r *http.Request, _ *Device)
 	if err := read(r, &b); err != nil {
 		return nil, err
 	}
-	if !goodID.MatchString(id) || len(b.Items) > 20000 {
+	return s.putPlaylist(id, b.Name, b.Items)
+}
+
+func (s *Server) putPlaylist(id, name string, list []string) (*Playlist, error) {
+	if !goodID.MatchString(id) || len(list) > 20000 {
 		return nil, bad
 	}
-	p := Playlist{ID: id, Name: cleanName(b.Name), Items: b.Items, Updated: s.now().UnixMilli()}
+	p := &Playlist{ID: id, Name: cleanName(name), Items: list, Updated: s.now().UnixMilli()}
 	if p.Items == nil {
 		p.Items = []string{}
 	}

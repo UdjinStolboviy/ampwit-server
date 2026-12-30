@@ -180,6 +180,8 @@ struct Decoder {
   int preroll = 0;
   /** Частоту й канали видно лише після першого пакета. */
   bool probe = false;
+  /** Довжину знаємо, а звуку не дамо: такого різновиду не вміємо. */
+  bool refuses = false;
   virtual ~Decoder() = default;
   /** Дописує кадри `channels` каналів почергово; false — пакет зіпсовано. */
   virtual bool decode(const uint8_t *p, size_t n, std::vector<double> &out) = 0;
@@ -296,3 +298,6 @@ AkSource *openMidi(Bytes data, const char *soundfont, int *error);
 AkSource *openSynth(File &file, const char *name, int subsong);
 std::vector<NamedTrack> synthTracks(File &file, const char *name, std::string *title, std::string *artist);
 std::string extensionOf(const char *path, const char *name);
+
+/** Контрольна сума сторінки Ogg (саме поле суми — нулі). */
+uint32_t oggCrc(const Bytes &page);

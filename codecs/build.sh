@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds internal/codecs/codecs.wasm from source. Needs curl, tar, unzip, cmake and ninja; everything else is downloaded
+# Builds internal/codecs/codecs.wasm from source. Needs curl, tar, cmake and ninja; everything else is downloaded
 # into codecs/.cache and checked by SHA-256. macOS and Linux, amd64 and arm64.
 set -eu
 cd "$(dirname "$0")"
@@ -15,10 +15,7 @@ get() { # name sha256 url
 	[ "$(sha "$file")" = "$2" ] || { echo "$1: checksum does not match, delete $file" >&2; exit 1; }
 	rm -rf "$CACHE/src/$1"
 	mkdir -p "$CACHE/src/$1"
-	case $file in
-	*.zip) unzip -q -o "$file" -d "$CACHE/src/$1" ;;
-	*) tar xf "$file" -C "$CACHE/src/$1" --strip-components 1 ;;
-	esac
+	tar xf "$file" -C "$CACHE/src/$1" --strip-components 1
 	echo "$2" >"$CACHE/src/$1/.ready"
 }
 
@@ -34,11 +31,7 @@ get zlib 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584 https:
 get openmpt 25d486a4da9728819274ed0959fd79a1c6358954710d54c14047c6457c8ca8ac https://lib.openmpt.org/files/libopenmpt/src/libopenmpt-0.8.3+release.autotools.tar.gz
 get opus 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1 https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz
 get wavpack b5291bc4e6d69ebbd3da3800c5bf4a70f19bb92679b23e09b3b612c1e648d1ff https://github.com/dbry/WavPack/releases/download/5.9.0/wavpack-5.9.0.tar.xz
-get mac f58a62e82105ce6488d95d9beb53e8f6dd89e51a94e573bb759641a175445ad1 https://www.monkeysaudio.com/files/MAC_1374_SDK.zip
-get mpc a4b1742f997f83e1056142d556a8c20845ba764b70365ff9ccf2e3f81c427b2b https://files.musepack.net/source/musepack_src_r475.tar.gz
 get ymfm d7d4d005bbf0b26ee00eae20609db08b5775e9071e1f47e79e1f1d0d53e10460 https://github.com/aaronsgiles/ymfm/archive/7c14828549bcfc0fde5347aa32518eb25386d68b.tar.gz
-# The only LGPL files in the Musepack archive; none is needed, src/include has our own minimax.h.
-for f in include/mpc/minimax.h include/mpc/mpcmath.h include/mpc/datatypes.h common/fastmath.c common/tags.c common/huffman-bcl.c; do rm -f "$CACHE/src/mpc/$f"; done
 
 cmake -G Ninja -S src -B "$CACHE/build" -DCMAKE_BUILD_TYPE=Release -DSRC="$CACHE/src" \
 	-DCMAKE_TOOLCHAIN_FILE="$CACHE/src/wasi/share/cmake/wasi-sdk-p1.cmake" -DWASM=ON \

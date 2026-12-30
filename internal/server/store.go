@@ -29,6 +29,8 @@ CREATE INDEX IF NOT EXISTS tracks_sha ON tracks (sha256);
 CREATE INDEX IF NOT EXISTS tracks_rev ON tracks (rev);
 CREATE TABLE IF NOT EXISTS edits (id TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID; -- for files we may not or cannot write
 CREATE TABLE IF NOT EXISTS was (sha256 TEXT PRIMARY KEY, id TEXT NOT NULL) WITHOUT ROWID; -- content before we or somebody else changed its tags: the same original is not taken twice
+CREATE TABLE IF NOT EXISTS state (device TEXT PRIMARY KEY, person TEXT NOT NULL, name TEXT NOT NULL, sha256 TEXT NOT NULL, at INTEGER NOT NULL, body BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS stars (person TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (person, id)) WITHOUT ROWID; -- from other players
 CREATE TABLE IF NOT EXISTS trash (id TEXT PRIMARY KEY, path TEXT NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, name TEXT NOT NULL, items TEXT NOT NULL, updated INTEGER NOT NULL, gone INTEGER NOT NULL, rev INTEGER NOT NULL);
 `
@@ -39,7 +41,10 @@ func openStore(dir string) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(4)
-	if _, err = db.Exec(schema); err != nil {
+	if _, err = db.Exec(schema); err == nil {
+		err = addColumns(db)
+	}
+	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("database: %w", err)
 	}

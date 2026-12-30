@@ -41,6 +41,8 @@ const (
 	maxSigned  = 48 * time.Hour // a signature may not promise more
 	cookieName = "ampwit"
 	maxBody    = 9 << 20
+
+	console = "owner" // the person who can read the server's console
 )
 
 type Device struct {
@@ -50,6 +52,7 @@ type Device struct {
 	Role    Role   `json:"role"`
 	Created int64  `json:"created"`
 	Seen    int64  `json:"seen"`
+	Person  string `json:"-"` // whose it is, see state.go
 	key     []byte
 }
 
@@ -83,12 +86,13 @@ func sign(key []byte, method, target, expires string, body []byte) string {
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
 
-func (a *access) link(role Role, once bool) (string, error) {
+// link: an empty person means "somebody new".
+func (a *access) link(role Role, person string, once bool) (string, error) {
 	k := token(24)
 	if _, err := a.db.Exec("DELETE FROM links WHERE expires < ?", a.now().Unix()); err != nil {
 		return "", err
 	}
-	_, err := a.db.Exec("INSERT INTO links VALUES (?, ?, ?, ?)", hashOf(k), role, a.now().Add(linkLife).Unix(), once)
+	_, err := a.db.Exec("INSERT INTO links (hash, role, expires, once, person) VALUES (?, ?, ?, ?, ?)", hashOf(k), role, a.now().Add(linkLife).Unix(), once, person)
 	return k, err
 }
 func (a *access) hasOwner() (n bool, err error) {
@@ -113,15 +117,18 @@ func cleanName(s string) string {
 }
 func (a *access) add(q interface {
 	Exec(string, ...any) (sql.Result, error)
-}, name, kind string, role Role) (*Device, error) {
+}, name, kind string, role Role, person string) (*Device, error) {
 	if kind != "web" {
 		kind = "app"
 	}
 	key := make([]byte, 32)
 	rand.Read(key)
 	now := a.now().Unix()
-	d := &Device{ID: token(9), Name: cleanName(name), Kind: kind, Role: role, Created: now, Seen: now, key: key}
-	_, err := q.Exec("INSERT INTO devices VALUES (?, ?, ?, ?, ?, ?, ?)", d.ID, d.Name, d.Kind, d.Role, d.key, d.Created, d.Seen)
+	d := &Device{ID: token(9), Name: cleanName(name), Kind: kind, Role: role, Created: now, Seen: now, Person: person, key: key}
+	if d.Person == "" {
+		d.Person = d.ID
+	}
+	_, err := q.Exec("INSERT INTO devices (id, name, kind, role, key, created, seen, person) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", d.ID, d.Name, d.Kind, d.Role, d.key, d.Created, d.Seen, d.Person)
 	return d, err
 }
 
@@ -134,9 +141,10 @@ func (a *access) claim(link, name, kind string) (*Device, error) {
 	}
 	defer tx.Rollback()
 	var role Role
+	var person string
 	var once bool
 	h := hashOf(link)
-	if err = tx.QueryRow("SELECT role, once FROM links WHERE hash = ? AND expires >= ?", h, a.now().Unix()).Scan(&role, &once); err == sql.ErrNoRows {
+	if err = tx.QueryRow("SELECT role, once, person FROM links WHERE hash = ? AND expires >= ?", h, a.now().Unix()).Scan(&role, &once, &person); err == sql.ErrNoRows {
 		return nil, errDenied
 	} else if err != nil {
 		return nil, err
@@ -146,7 +154,7 @@ func (a *access) claim(link, name, kind string) (*Device, error) {
 			return nil, err
 		}
 	}
-	d, err := a.add(tx, name, kind, role)
+	d, err := a.add(tx, name, kind, role, person)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +179,7 @@ func (a *access) newAsk(name string) *ask {
 	a.asks[x.id] = x
 	return x
 }
-func (a *access) answer(id string, role Role) error {
+func (a *access) answer(id string, role Role, person string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	x := a.asks[id]
@@ -182,7 +190,7 @@ func (a *access) answer(id string, role Role) error {
 		x.denied = true
 		return nil
 	}
-	d, err := a.add(a.db, x.name, "app", role)
+	d, err := a.add(a.db, x.name, "app", role, person)
 	if err == nil {
 		x.device = d
 	}
@@ -205,7 +213,7 @@ func (a *access) take(id, secret string) (d *Device, denied bool) {
 
 func (a *access) device(id string) (*Device, error) {
 	d := &Device{}
-	err := a.db.QueryRow("SELECT id, name, kind, role, key, created, seen FROM devices WHERE id = ?", id).Scan(&d.ID, &d.Name, &d.Kind, &d.Role, &d.key, &d.Created, &d.Seen)
+	err := a.db.QueryRow("SELECT id, name, kind, role, key, created, seen, person FROM devices WHERE id = ?", id).Scan(&d.ID, &d.Name, &d.Kind, &d.Role, &d.key, &d.Created, &d.Seen, &d.Person)
 	if err == sql.ErrNoRows {
 		return nil, errDenied
 	}
@@ -237,7 +245,7 @@ func (a *access) who(r *http.Request) (*Device, error) {
 			r.Body = io.NopCloser(bytes.NewReader(body))
 		}
 		// Pieces of a file are not hashed one by one: the address names the SHA-256 of the whole, and it is checked at the end.
-		if r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/v1/uploads/") {
+		if r.Method == "PUT" && (strings.HasPrefix(r.URL.Path, "/v1/uploads/") || strings.HasPrefix(r.URL.Path, "/v1/state/")) {
 			body = nil
 		}
 		if d.Kind != "app" || !hmac.Equal([]byte(sign(d.key, r.Method, r.URL.RequestURI(), p[1], body)), []byte(p[2])) {

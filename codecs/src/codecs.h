@@ -72,7 +72,7 @@ AK_API int ak_resampler_process(AkResampler *, const double *in, int in_frames, 
 AK_API void ak_resampler_reset(AkResampler *);
 AK_API void ak_resampler_free(AkResampler *);
 
-/* Для веб-плеєра: будь-який формат → `flac` (24 біти) або `wav`; rate 0 — рідна, але не вища за 96 кГц. progress повертає 0, щоб спинити. */
+/* Для веб-плеєра: будь-який формат → `flac` (24 біти), `wav` або `opus` (160 кбіт/с); rate 0 — рідна, але не вища за 96 кГц. progress повертає 0, щоб спинити. */
 typedef int (*AkProgress)(void *ctx, double done);
 AK_API int ak_transcode(const char *path, const AkOptions *options, double start, double end, int rate, const char *out, const char *format, AkProgress progress, void *ctx);
 AK_API const char *ak_versions(void);

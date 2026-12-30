@@ -274,14 +274,9 @@ func (c *Codecs) WriteTags(ctx context.Context, file string, tags map[string]str
 	})
 }
 
-// Transcode converts any format to "flac" (24-bit) or "wav" for browsers. rate 0 keeps the original up to 96 kHz.
-// AAC, AC-3 and E-AC-3 have no decoder here: phones and TVs play them themselves, browsers play AAC.
+// Transcode converts any format to "flac" (24-bit) or "wav" for browsers, or to "opus" (160 kbit/s) for phones. rate 0 keeps the original up to 96 kHz.
+// AAC, AC-3 and E-AC-3 have no decoder here: phones, browsers and TVs play them themselves.
 func (c *Codecs) Transcode(ctx context.Context, file string, rate int, format, to string) error {
-	if i, err := c.Probe(ctx, file); err != nil {
-		return err
-	} else if i.Format == "aac" || i.Format == "ac3" || i.Format == "eac3" {
-		return ErrUnsupported
-	}
 	good := false
 	return c.into(to, func(dir string) error {
 		return c.run(ctx, file, dir, 30*time.Minute, func(j *job) error {

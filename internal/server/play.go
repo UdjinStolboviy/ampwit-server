@@ -60,9 +60,7 @@ func (s *Server) converted(r *http.Request, t *Track) (string, error) {
 	to := filepath.Join(s.web, t.Sha256+".flac")
 	s.webMu.Lock()
 	defer s.webMu.Unlock()
-	if _, err := os.Stat(to); err == nil {
-		now := time.Now()
-		os.Chtimes(to, now, now)
+	if touch(to) {
 		return to, nil
 	}
 	root := s.root(t.Root)
@@ -74,6 +72,14 @@ func (s *Server) converted(r *http.Request, t *Track) (string, error) {
 	} else if err != nil {
 		return "", err
 	}
+	s.trimWeb(to)
+	return to, nil
+}
+
+// trimWeb keeps the folder of converted files within its limit; `keep` was just made.
+func (s *Server) trimWeb(keep string) {
+	s.trimMu.Lock()
+	defer s.trimMu.Unlock()
 	// Oldest out first.
 	list, _ := os.ReadDir(s.web)
 	var all []os.FileInfo
@@ -89,9 +95,8 @@ func (s *Server) converted(r *http.Request, t *Track) (string, error) {
 		if total <= webLimit {
 			break
 		}
-		if i.Name() != filepath.Base(to) && os.Remove(filepath.Join(s.web, i.Name())) == nil {
+		if i.Name() != filepath.Base(keep) && os.Remove(filepath.Join(s.web, i.Name())) == nil {
 			total -= i.Size()
 		}
 	}
-	return to, nil
 }

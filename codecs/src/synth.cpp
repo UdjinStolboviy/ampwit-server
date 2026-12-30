@@ -179,6 +179,6 @@ std::vector<NamedTrack> synthTracks(File &file, const char *name, std::string *t
 }
 
 const char *ak_versions(void) {
-  static const std::string v = std::string("openmpt ") + openmpt_get_string("library_version") + ", opus 1.5.2, wavpack 5.8.1, mac 13.74, musepack r475, minimp3, ymfm";
+  static const std::string v = std::string("openmpt ") + openmpt_get_string("library_version") + ", opus 1.6.1, wavpack 5.9.0, minimp3, ymfm";
   return v.c_str();
 }

@@ -756,6 +756,8 @@ func (s *Server) tidy() {
 			s.db.Exec("DELETE FROM trash WHERE id = ?", id)
 		}
 	}
+	s.db.Exec("DELETE FROM state WHERE at < ?", s.now().AddDate(0, 0, -stateDays).Unix())
+	s.backup()
 	list, _ := os.ReadDir(s.uploads)
 	for _, e := range list {
 		if i, err := e.Info(); err == nil && s.now().Sub(i.ModTime()) > 7*24*time.Hour {

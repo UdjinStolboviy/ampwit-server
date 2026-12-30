@@ -6,6 +6,15 @@
 #include <unistd.h>
 #include <zlib.h>
 
+uint32_t oggCrc(const Bytes &b) {
+  uint32_t c = 0;
+  for (size_t i = 0; i < b.size(); i++) {
+    c ^= (uint32_t)(i >= 22 && i < 26 ? 0 : b[i]) << 24;
+    for (int k = 0; k < 8; k++) c = c & 0x80000000u ? c << 1 ^ 0x04C11DB7u : c << 1;
+  }
+  return c;
+}
+
 namespace {
 using Field = std::pair<std::string, std::string>; // КЛЮЧ, значення (кілька — через «; »)
 struct Tag {
@@ -618,14 +627,6 @@ bool writeFlac(File &f, const Change &c) {
   return f.splice(x.start, have, out);
 }
 
-uint32_t oggCrc(const Bytes &b) {
-  uint32_t c = 0;
-  for (size_t i = 0; i < b.size(); i++) {
-    c ^= (uint32_t)(i >= 22 && i < 26 ? 0 : b[i]) << 24;
-    for (int k = 0; k < 8; k++) c = c & 0x80000000u ? c << 1 ^ 0x04C11DB7u : c << 1;
-  }
-  return c;
-}
 /** Заголовки потоку Ogg: пакети й де кінчаються їхні сторінки. */
 struct OggHead {
   bool ok = false, opus = false, flac = false;

@@ -140,6 +140,7 @@ int PacketSource::pull(std::vector<double> &out) {
       ended_ = true;
       decoder_->drain(raw_);
     } else if (!decoder_->decode(packet_.data.data(), packet_.data.size(), raw_)) {
+      if (decoder_->refuses) return AK_ERR_FORMAT;
       // Зіпсований пакет — тиша тієї самої довжини: час не збивається.
       if (++bad > 500) return AK_ERR;
       raw_.resize((size_t)std::max(0, std::min(packet_.frames * ratio_, 1 << 20)) * ch);

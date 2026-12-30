@@ -1,5 +1,6 @@
-/** Перерахунок частоти й кодування у FLAC 24 біти або WAV (веб-плеєр, DLNA). */
+/** Перерахунок частоти й кодування у FLAC 24 біти, WAV (веб-плеєр, DLNA) або Opus (компактна копія на телефон). */
 #include "source.h"
+#include "opus.h"
 #include <algorithm>
 #include <cmath>
 #include <numeric>
@@ -139,6 +140,99 @@ private:
   FILE *f_ = nullptr;
   int rate_ = 0;
   uint64_t size_ = 0;
+};
+
+/** Ogg Opus, стерео 48 кГц, 160 кбіт/с VBR: на слух — як оригінал. Перші відліки кодера й добивання кінця записано в заголовку, тож стик треків лишається без паузи. */
+class OpusWriter : public Writer {
+public:
+  ~OpusWriter() override { if (enc_) opus_encoder_destroy(enc_); }
+  bool begin(FILE *f, int) override {
+    f_ = f;
+    int e = 0;
+    enc_ = opus_encoder_create(RATE, 2, OPUS_APPLICATION_AUDIO, &e);
+    if (!enc_ || e) return false;
+    opus_encoder_ctl(enc_, OPUS_SET_BITRATE(160000));
+    opus_encoder_ctl(enc_, OPUS_SET_COMPLEXITY(9));
+    opus_encoder_ctl(enc_, OPUS_SET_LSB_DEPTH(24));
+    opus_int32 skip = 0;
+    opus_encoder_ctl(enc_, OPUS_GET_LOOKAHEAD(&skip));
+    skip_ = skip;
+    Bytes h = text("OpusHead");
+    h.insert(h.end(), {1, 2, (uint8_t)skip, (uint8_t)(skip >> 8), (uint8_t)(RATE & 255), (uint8_t)(RATE >> 8 & 255), (uint8_t)(RATE >> 16), 0, 0, 0, 0});
+    add(h);
+    if (!flush(0, 2)) return false;
+    Bytes t = text("OpusTags");
+    t.insert(t.end(), {6, 0, 0, 0, 'A', 'm', 'p', 'w', 'i', 't', 0, 0, 0, 0});
+    add(t);
+    return flush(0, 0);
+  }
+  bool put(const int32_t *s, int n) override {
+    total_ += (uint64_t)n;
+    for (int i = 0; i < n * 2; i++) {
+      pcm_.push_back((float)(s[i] / 8388608.0));
+      if (pcm_.size() == FRAME * 2 && !frame()) return false;
+    }
+    return true;
+  }
+  bool end() override {
+    // Кодер віддає звук із запізненням: доганяємо тишею, а зайве відріже позиція останньої сторінки.
+    const uint64_t last = total_ + (uint64_t)skip_;
+    while (done_ + held_ * FRAME < last) {
+      pcm_.resize(FRAME * 2, 0.f);
+      if (!frame(true)) return false;
+    }
+    return flush(last, 4);
+  }
+
+private:
+  static constexpr int RATE = 48000;
+  static constexpr size_t FRAME = 960;
+  static Bytes text(const char *s) { return Bytes(s, s + strlen(s)); }
+  void add(const Bytes &p) {
+    for (size_t n = p.size();; n -= 255) {
+      lace_.push_back((uint8_t)std::min<size_t>(n, 255));
+      if (n < 255) break;
+    }
+    body_.insert(body_.end(), p.begin(), p.end());
+  }
+  bool frame(bool ending = false) {
+    Bytes p(4000);
+    const int n = opus_encode_float(enc_, pcm_.data(), (int)FRAME, p.data(), (int)p.size());
+    pcm_.clear();
+    if (n < 1) return false;
+    p.resize((size_t)n);
+    // Секунда на сторінку; останню пише `end` — з позначкою кінця.
+    if (held_ == 50 || lace_.size() + p.size() / 255 + 1 > 255) {
+      done_ += held_ * FRAME;
+      held_ = 0;
+      if (!flush(ending ? std::min(done_, total_ + (uint64_t)skip_) : done_, 0)) return false;
+    }
+    add(p);
+    held_++;
+    return true;
+  }
+  bool flush(uint64_t at, uint8_t flags) {
+    Bytes h = text("OggS");
+    h.push_back(0), h.push_back(flags);
+    auto le = [&](uint64_t v, int bytes) { for (int i = 0; i < bytes; i++) h.push_back((uint8_t)(v >> (i * 8))); };
+    le(at, 8), le(1, 4), le(page_++, 4), le(0, 4);
+    h.push_back((uint8_t)lace_.size());
+    h.insert(h.end(), lace_.begin(), lace_.end());
+    h.insert(h.end(), body_.begin(), body_.end());
+    const uint32_t crc = oggCrc(h);
+    for (int k = 0; k < 4; k++) h[22 + (size_t)k] = (uint8_t)(crc >> (k * 8));
+    lace_.clear();
+    body_.clear();
+    return fwrite(h.data(), 1, h.size(), f_) == h.size();
+  }
+  FILE *f_ = nullptr;
+  OpusEncoder *enc_ = nullptr;
+  std::vector<float> pcm_;
+  Bytes lace_, body_;
+  uint64_t total_ = 0, done_ = 0;
+  size_t held_ = 0;
+  uint32_t page_ = 0;
+  int skip_ = 0;
 };
 
 class PutBits {
@@ -407,6 +501,7 @@ int ak_transcode(const char *path, const AkOptions *options, double start, doubl
   std::unique_ptr<Writer> w;
   if (!strcmp(format, "flac")) w = std::make_unique<FlacWriter>();
   else if (!strcmp(format, "wav")) w = std::make_unique<WavWriter>();
+  else if (!strcmp(format, "opus")) w = std::make_unique<OpusWriter>(), rate = 48000;
   else return AK_ERR_FORMAT;
   if (start > 0 && ak_seek(src.get(), start)) return AK_ERR;
   const double total = (end > 0 ? end : src->info.duration) - start;
@@ -426,6 +521,7 @@ int ak_transcode(const char *path, const AkOptions *options, double start, doubl
   int64_t fed = 0, told = 0;
   while (ok && left > 0) {
     const int n = src->read(in.data(), (int)std::min<int64_t>(8192, left));
+    if (n < 0 && !fed) ok = false, result = n;
     if (n <= 0) break;
     left -= n;
     fed += n;

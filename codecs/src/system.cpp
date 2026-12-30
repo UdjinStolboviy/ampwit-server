@@ -214,8 +214,9 @@ std::unique_ptr<Decoder> systemDecoder(const Demux &d) {
   return s->open(d) ? std::move(s) : nullptr;
 }
 #elif defined(__wasi__)
-/** Ampwit Server: декодера немає, але частоту, канали й довжину AAC, AC-3 і E-AC-3 знаємо з контейнера. */
+/** Ampwit Server: AAC, AC-3 і E-AC-3 навмисно не декодуємо (патенти), але частоту, канали й довжину знаємо з контейнера. */
 struct Silent : Decoder {
+  Silent() { refuses = true; }
   bool decode(const uint8_t *, size_t, std::vector<double> &) override { return false; }
 };
 std::unique_ptr<Decoder> systemDecoder(const Demux &d) {
