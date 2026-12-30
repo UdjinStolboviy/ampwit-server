@@ -117,7 +117,7 @@
  "scanning": "Odczytywanie muzyki: {done} z {total}",
  "search": "Szukaj",
  "sections": "Sekcje",
- "seen": "Ostatnio widziane: {date}",
+ "seen": "Ostatnio: {date}",
  "select": "Zaznacz „{title}”",
  "selectAll": "Zaznacz wszystko",
  "server": "Serwer",
